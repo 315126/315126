@@ -1,9 +1,8 @@
-name: 运行IPTV自动化脚本
+name: IPTV自动更新任务
 on:
   push:
     branches: [ main, master ]
   schedule:
-    # 可自定义定时执行时间，示例为每日UTC时间0点运行
     - cron: '0 0 * * *'
   workflow_dispatch:
 
@@ -21,15 +20,26 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip' # 开启依赖缓存，大幅缩短后续运行耗时
+          cache: 'pip'
 
       - name: 安装项目第三方依赖
         run: |
           python -m pip install --upgrade pip
-          # 如果你有requirements.txt文件，直接用下面一行安装所有依赖
           pip install -r requirements.txt
-          # 没有requirements.txt的话，直接在这里追加需要的包，比如：
-          # pip install requests beautifulsoup4 lxml
 
       - name: 执行IPTV业务脚本
         run: python3 ./iptv.py
+
+      - name: 自动提交运行结果回仓库
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "GitHub Action Bot"
+          git checkout main
+          git add ./iptv_result.txt
+          git add ./iptv.py
+          if git diff --staged --quiet; then
+            echo "没有新的变更，跳过提交"
+          else
+            git commit -m "🤖 自动更新IPTV源 $(date +"%Y-%m-%d %H:%M")"
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git main
+          fi
