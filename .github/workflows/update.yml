@@ -1,57 +1,68 @@
-name: Update IPTV Sources
+name: 'Update schedule'
 
 on:
-  push:
-    branches: [ main ]  # 当向 main 分支推送代码时触发
-    paths:
-      - 'config/**'     # 可选：仅当 config 文件夹下的文件变动时才触发，节省资源
   schedule:
-    - cron: '0 22 * * *'
-  workflow_dispatch: # 允许手动触发测试
-
+    - cron: '0 22,10 * * *'
+  workflow_dispatch:
+    branches:
+      - master
+      - dev
+      - gd
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  push:
+    runs-on: ${{ matrix.operating-system }}
+    timeout-minutes: 120
     strategy:
       matrix:
-        operating-system: ['ubuntu-latest']
-    
+        operating-system: [ 'ubuntu-latest' ]
     steps:
-      # 1. 检出代码
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Set branch name
+        id: vars
+        run: echo "BRANCH_NAME=${{ github.repository_owner == 'Guovin' && 'gd' || 'master' }}" >> $GITHUB_ENV
+      - uses: actions/checkout@v3
         with:
-          ref: ${{ github.ref }} # 保持当前分支
-
-      # 2. 设置 Python 环境
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          ref: ${{ env.BRANCH_NAME }}
+      - name: Run with setup-python 3.13
+        uses: actions/setup-python@v4
         with:
-          python-version: '3.13' # Guovin 项目推荐使用较新版本
+          python-version: '3.13'
+          update-environment: true
           cache: 'pipenv'
-
-      # 3. 安装依赖 (使用 pipenv 管理依赖)
-      - name: Install dependencies
+      - name: Check open_driver config
+        id: check_driver
         run: |
-          pip install pipenv
-          pipenv install
-
-      # 4. 安装 FFmpeg (用于分辨率检测，可选但推荐)
+          echo "OPEN_DRIVER=$(python -c '
+          try:
+            from utils.config import config
+            open_driver = config.open_driver
+          except:
+            open_driver = False
+          print(open_driver)')" >> $GITHUB_ENV
+      - name: Set up Chrome
+        if: env.OPEN_DRIVER == 'True'
+        uses: browser-actions/setup-chrome@latest
+        with:
+          chrome-version: stable
+      - name: Download chrome driver
+        if: env.OPEN_DRIVER == 'True'
+        uses: nanasess/setup-chromedriver@master
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      # 5. 运行更新脚本
-      - name: Run Update Script
+      - name: Install pipenv
+        run: pip3 install --user pipenv
+      - name: Install dependecies
+        run: pipenv --python 3.13 && pipenv install --deploy
+      - name: Install selenium
+        if: env.OPEN_DRIVER == 'True'
+        run: pipenv install selenium
+      - name: Update
+        run: pipenv run dev
+      - name: Commit and push if changed
         run: |
-          # 进入项目根目录运行主程序
-          pipenv run python main.py
-
-      # 6. 提交更新结果
-      - name: Commit and Push Changes
-        run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
           git add .
-          # 仅当有文件变动时才提交，避免空提交导致失败
-          git diff --staged --quiet || git commit -m "Auto-update IPTV sources by GitHub Actions"
-          git push
+          if ! git diff --staged --quiet; then
+            git commit -m "Github Action Auto Updated"
+            git push --force
+          fi
