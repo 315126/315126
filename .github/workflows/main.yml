@@ -21,7 +21,9 @@ jobs:
       run: python .github/workflows/iptv.py
     - name: GetTime
       run: echo "GET_TIME=$(date +'%Y-%m-%d %H:%M:%S CST')" >> $GITHUB_ENV
-    - name: Update README.md with run time and file link
+    - name: - uses: actions/checkout@v3
+  with:
+    ref: ${{ env.BRANCH_NAME }}
       run: |
         file_link="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref }}/best_sorted.m3u"  # 生成的文件是 best_sorted.m3u
         file_link1="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref }}/best_sorted.m3u8"  # 生成的文件是 best_sorted.m3u
