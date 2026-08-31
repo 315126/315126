@@ -1,68 +1,81 @@
-name: 'Update schedule'
-
+name: Release
 on:
-  schedule:
-    - cron: '0 22,10 * * *'
   workflow_dispatch:
     branches:
       - master
-      - dev
-      - gd
+
 jobs:
-  push:
-    runs-on: ${{ matrix.operating-system }}
-    timeout-minutes: 120
-    strategy:
-      matrix:
-        operating-system: [ 'ubuntu-latest' ]
+  build:
+    runs-on: windows-latest
     steps:
-      - name: Set branch name
-        id: vars
-        run: echo "BRANCH_NAME=${{ github.repository_owner == 'Guovin' && 'gd' || 'master' }}" >> $GITHUB_ENV
-      - uses: actions/checkout@v3
-        with:
-          ref: ${{ env.BRANCH_NAME }}
-      - name: Run with setup-python 3.13
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.13'
           update-environment: true
           cache: 'pipenv'
-      - name: Check open_driver config
-        id: check_driver
-        run: |
-          echo "OPEN_DRIVER=$(python -c '
-          try:
-            from utils.config import config
-            open_driver = config.open_driver
-          except:
-            open_driver = False
-          print(open_driver)')" >> $GITHUB_ENV
-      - name: Set up Chrome
-        if: env.OPEN_DRIVER == 'True'
-        uses: browser-actions/setup-chrome@latest
-        with:
-          chrome-version: stable
-      - name: Download chrome driver
-        if: env.OPEN_DRIVER == 'True'
-        uses: nanasess/setup-chromedriver@master
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Install pipenv
         run: pip3 install --user pipenv
-      - name: Install dependecies
-        run: pipenv --python 3.13 && pipenv install --deploy
-      - name: Install selenium
-        if: env.OPEN_DRIVER == 'True'
-        run: pipenv install selenium
-      - name: Update
-        run: pipenv run dev
-      - name: Commit and push if changed
+
+      - name: Install dependencies with pipenv
+        run: pipenv --python 3.13 && pipenv install --dev
+
+      - name: Build the application
+        run: pipenv run pyinstaller tkinter_ui/tkinter_ui.spec
+
+      - name: List dist directory contents
+        run: dir dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTV-API
+          path: dist
+
+      - name: Get version from version.json
+        id: get_info
         run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git add .
-          if ! git diff --staged --quiet; then
-            git commit -m "Github Action Auto Updated"
-            git push --force
-          fi
+          $version = (Get-Content version.json | ConvertFrom-Json).version
+          echo "version=$version" >> $env:GITHUB_ENV
+        shell: pwsh
+
+      - name: Install jq
+        run: choco install jq
+
+      - name: Get changelog
+        id: get_changelog
+        run: |
+          $version = "${{ env.version }}"
+          $changelog = (Get-Content CHANGELOG.md) -join "`n"
+          $changelog = $changelog -replace "(?s).*?## v$version", ""
+          $changelog = $changelog -replace "(?s)## v.*", ""
+          $changelog = $changelog -replace "(?s).*?###", "###"
+          $changelog = $changelog.TrimEnd("`n")
+          $changelog | jq -Rs '.' | ForEach-Object { echo "changelog=$_"; echo "changelog=$_" >> $env:GITHUB_ENV }
+        shell: pwsh
+
+      - name: Create Release
+        id: create_release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.version }}
+          release_name: v${{ env.version }}
+          body: ${{ fromJSON(env.changelog) }}
+          draft: false
+          prerelease: false
+
+      - name: Upload Release Asset
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: dist/IPTV-API.exe
+          asset_name: IPTV-API.exe
+          asset_content_type: application/octet-stream
